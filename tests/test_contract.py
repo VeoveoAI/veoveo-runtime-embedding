@@ -1,6 +1,5 @@
 """Model-free closed contract tests; no tokenizer, decoder or inference."""
 import copy
-from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 from pathlib import Path
@@ -14,9 +13,9 @@ def wire(items=None, **options):
 
 
 def source(kind="image", **overrides):
-    return {"artifactId": str(uuid7()), "mediaType": kind + "/fixture", "size": 3,
-            "get": {"method": "GET", "url": "http://storage.test:9000/object?signature=synthetic-only",
-                    "expiresAt": (datetime.now(timezone.utc)+timedelta(minutes=5)).isoformat()}, **overrides}
+    """A synthetic source: the caller's signed GET of no real object."""
+    return {"mediaType": kind + "/fixture", "size": 3,
+            "get": {"url": "http://storage.test:9000/object?signature=synthetic-only"}, **overrides}
 
 
 def media(kind="image", **overrides):
@@ -33,13 +32,20 @@ class ContractTests(unittest.TestCase):
         self.assertNotIn("signature", repr(batch))
         self.assertNotIn("first", repr(batch))
 
-    def test_artifact_source_identity_has_no_content_digest(self):
-        value = source()
+    def test_source_states_type_and_size_beside_the_signed_get_and_no_artifact_identity(self):
+        value = source(get={"url": "http://storage.test:9000/object?signature=synthetic-only",
+                            "headers": {"x-amz-security-token": "synthetic-only"}})
         parsed = parse_source(value, "image")
-        self.assertEqual(parsed.identity(), {key: value[key] for key in ("artifactId", "mediaType", "size")})
-        value["sha256"] = "sha256:" + "0"*64
-        with self.assertRaises(Rejected):
-            parse_source(value, "image")
+        self.assertEqual(parsed.identity(), {"mediaType": "image/fixture", "size": 3})
+        self.assertEqual(parsed.get.headers, {"x-amz-security-token": "synthetic-only"})
+        self.assertNotIn("synthetic-only", repr(parsed))
+        for extra in ({"sha256": "sha256:" + "0"*64}, {"artifactId": str(uuid7())}):
+            with self.subTest(extra=extra), self.assertRaises(Rejected):
+                parse_source({**source(), **extra}, "image")
+        for get in ({"url": "http://storage.test:9000/a", "method": "GET"},
+                    {"url": "http://storage.test:9000/a", "expiresAt": "2026-11-03T00:00:00Z"}, {}):
+            with self.subTest(get=get), self.assertRaises(Rejected):
+                parse_source(source(get=get), "image")
 
     def test_dimensions_prompts_and_effective_processing_identity(self):
         base = parse_batch(wire())
@@ -94,15 +100,16 @@ class ContractTests(unittest.TestCase):
                    wire(items=[{"content":[{"type":"text","text":"\ud800"}]}]),
                    wire(items=[{"content":[{"type":"text","text":"<|image|>"}]}]), wire(prompt="<|video|>"),
                    wire(items=[{"content":[{"type":"image","artifactId":str(uuid7())}]}]),
-                   wire(items=[{"content":[media(size=MAX_ARTIFACT_BYTES+1)]}]),
-                   wire(items=[{"content":[media(size=MAX_ARTIFACT_BYTES)]}]*3), wire(unknown=True)]
+                   wire(items=[{"content":[media(size=MAX_SOURCE_BYTES+1)]}]),
+                   wire(items=[{"content":[media(size=MAX_SOURCE_BYTES)]}]*3), wire(unknown=True)]
         invalid.append({"requestId":str(uuid7()),"items":[]})
         for value in invalid:
             with self.subTest(value=str(value)[:100]):
                 with self.assertRaises(Rejected): parse_batch(value)
         raw = wire()
-        for change in ({"method":"POST"}, {"url":"http://user:pass@storage.test:9000/a"},
-                       {"url":"http://storage.test:9000/a#secret"}, {"headers":{"X-Test":"x\r\nsecret"}}, {"expiresAt":"2026-01-01"}):
+        for change in ({"method":"GET"}, {"url":"http://user:pass@storage.test:9000/a"},
+                       {"url":"http://storage.test:9000/a#secret"}, {"url":"ftp://storage.test:9000/a"},
+                       {"headers":{"X-Test":"x\r\nsecret"}}, {"expiresAt":"2026-01-01"}):
             part = media()
             part["source"]["get"].update(change)
             raw["items"] = [{"content":[part]}]

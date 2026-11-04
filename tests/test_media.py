@@ -1,6 +1,5 @@
 """Real loopback transfer tests and synthetic metadata/decoder seams; no inference."""
 from contextlib import contextmanager
-from datetime import datetime,timedelta,timezone
 import io
 import logging
 from pathlib import Path
@@ -30,6 +29,9 @@ class Handler(BaseHTTPRequestHandler):
                 for byte in b"HTTP/1.0 200 OK\r\nContent-Length: 100\r\n\r\n":
                     self.wfile.write(bytes([byte]));self.wfile.flush();time.sleep(.02)
                 return
+            if case=="/forbidden":
+                # As storage refuses an expired or tampered signature.
+                self.send_response(403);self.send_header("Content-Length","0");self.end_headers();return
             self.send_response(302 if case=="/redirect" else 200)
             if case=="/redirect":self.send_header("Location","http://forbidden.invalid/private")
             if case=="/encoding":self.send_header("Content-Encoding","gzip")
@@ -55,19 +57,18 @@ class TransferTests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.server.shutdown();cls.server.server_close();cls.thread.join()
-    def source(self,case="good",**changes):
-        transfer=Transfer(f"http://127.0.0.1:{self.port}/{case}?X-Amz-Signature=synthetic-private",{},datetime.now(timezone.utc)+timedelta(minutes=5))
-        return Source(uuid7(),"image/fixture",len(BODY),transfer,**changes)
-    def test_actual_bytes_redirect_encoding_size_and_expiry(self):
+    def source(self,case="good",headers=None):
+        transfer=Transfer(f"http://127.0.0.1:{self.port}/{case}?X-Amz-Signature=synthetic-private",headers or {})
+        return Source("image/fixture",len(BODY),transfer)
+    def test_actual_bytes_redirect_encoding_size_and_refusal(self):
         with TemporaryDirectory() as directory:
             source=self.source()
             self.assertEqual(fetch(source,directory,0,self.origin,time.monotonic()+3).read_bytes(),BODY)
-            for index,(case,code) in enumerate((("redirect","source_redirect"),("length","source_size"),("overflow","source_size"),("short","source_size"),("encoding","source_encoding")),1):
+            for index,(case,code) in enumerate((("redirect","source_redirect"),("length","source_size"),("overflow","source_size"),("short","source_size"),("encoding","source_encoding"),("forbidden","source_refused")),1):
                 with self.subTest(case=case):
-                    with self.assertRaisesRegex(Rejected,code):fetch(self.source(case),directory,index,self.origin,time.monotonic()+3)
-            expired=Source(source.artifact_id,source.media_type,source.size,Transfer(source.get.url,{},datetime.now(timezone.utc)-timedelta(seconds=1)))
-            with self.assertRaisesRegex(Rejected,"source_expired"):fetch(expired,directory,9,self.origin,time.monotonic()+3)
-            badhost=Source(source.artifact_id,source.media_type,source.size,Transfer(source.get.url,{"Host":"forbidden.invalid"},source.get.expires_at))
+                    with self.assertRaisesRegex(Rejected,code) as refused:fetch(self.source(case),directory,index,self.origin,time.monotonic()+3)
+                    self.assertNotIn("synthetic-private",str(refused.exception))
+            badhost=self.source(headers={"Host":"forbidden.invalid"})
             with self.assertRaisesRegex(Rejected,"source_origin"):fetch(badhost,directory,10,self.origin,time.monotonic()+3)
             with self.assertRaisesRegex(Rejected,"source_origin"):fetch(source,directory,11,("http","other.invalid",80),time.monotonic()+3)
     def test_total_deadline_stops_slow_body_and_slow_headers(self):

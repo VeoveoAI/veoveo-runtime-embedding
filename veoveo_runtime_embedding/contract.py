@@ -1,6 +1,5 @@
 """Closed private multimodal contract; model-free validation and processing identity."""
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
 import hashlib
 import json
 import math
@@ -15,7 +14,7 @@ SUPPORTED_DIMENSIONS = (128, 256, 512, 768)
 MAX_ITEMS, MAX_PARTS_PER_ITEM, MAX_PARTS = 8, 16, 32
 MAX_CONTENT_BYTES = 65536
 MAX_ITEM_TOKENS, MAX_BATCH_TOKENS = 8192, 16384
-MAX_ARTIFACT_BYTES, MAX_TRANSFER_BYTES = 64 * 1024**2, 128 * 1024**2
+MAX_SOURCE_BYTES, MAX_TRANSFER_BYTES = 64 * 1024**2, 128 * 1024**2
 MAX_PIXELS, MAX_TOTAL_PIXELS = 16_000_000, 64_000_000
 MAX_SOURCE_SECONDS, MAX_AUDIO_SECONDS = 300, 600
 MAX_FPS, MAX_FRAMES = 120, 256
@@ -83,19 +82,19 @@ def configured_origin(value):
 
 @dataclass(frozen=True, slots=True)
 class Transfer:
+    """The caller's signed GET: a credential, so its representation hides it."""
     url: str = field(repr=False)
     headers: dict[str, str] = field(repr=False)
-    expires_at: datetime
 
 @dataclass(frozen=True, slots=True)
 class Source:
-    artifact_id: UUID
+    """One media part: its stated media type and size and the caller's signed GET."""
     media_type: str
     size: int
     get: Transfer = field(repr=False)
 
     def identity(self):
-        return {"artifactId": str(self.artifact_id), "mediaType": self.media_type, "size": self.size}
+        return {"mediaType": self.media_type, "size": self.size}
 
 @dataclass(frozen=True, slots=True)
 class Part:
@@ -156,27 +155,21 @@ def parse_options(value):
 
 
 def parse_source(value, kind):
-    source = closed(value, ("artifactId", "mediaType", "size", "get"))
+    source = closed(value, ("mediaType", "size", "get"))
     media_type = source["mediaType"]
     if (not isinstance(media_type, str) or len(media_type) > 255 or not re.fullmatch(r"[a-zA-Z0-9!#$&^_.+-]+/[a-zA-Z0-9!#$&^_.+-]+", media_type)
             or not media_type.lower().startswith(("audio/", "video/") if kind == "audio" else kind + "/")):
         raise Rejected("invalid_media_type")
-    size = positive(source["size"], MAX_ARTIFACT_BYTES)
-    transfer = closed(source["get"], ("method", "url", "expiresAt"), ("headers",))
+    size = positive(source["size"], MAX_SOURCE_BYTES)
+    transfer = closed(source["get"], ("url",), ("headers",))
     url = transfer["url"]
     try:
         parsed = urlsplit(url)
-        if (transfer["method"] != "GET" or not isinstance(url, str) or len(url) > 8192
+        if (not isinstance(url, str) or len(url) > 8192
                 or parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password
                 or parsed.fragment or any(ord(c) < 32 or ord(c) == 127 for c in url)):
             raise ValueError()
         parsed.port
-        expiry = transfer["expiresAt"]
-        if not isinstance(expiry, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})", expiry):
-            raise ValueError()
-        expires = datetime.fromisoformat(expiry)
-        if expires.tzinfo is None:
-            raise ValueError()
     except (ValueError, TypeError, AttributeError):
         raise Rejected("invalid_source") from None
     headers = transfer.get("headers", {})
@@ -186,7 +179,7 @@ def parse_source(value, kind):
         if (not isinstance(key, str) or not re.fullmatch(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+", key)
                 or not isinstance(val, str) or len(val) > 8192 or any(ord(c) < 32 or ord(c) == 127 for c in val)):
             raise Rejected("invalid_source")
-    return Source(uuid_text(source["artifactId"]), media_type, size, Transfer(url, headers, expires))
+    return Source(media_type, size, Transfer(url, headers))
 
 
 def parse_batch(value):

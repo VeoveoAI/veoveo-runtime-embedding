@@ -1,6 +1,5 @@
-"""Private authorized transfers and native media admission. No MCP/Hub identity."""
+"""The caller's signed GETs and native media admission. No MCP/Hub identity."""
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
 import logging
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -30,8 +29,6 @@ def fetch(source, directory, index, origin, deadline):
     for name, value in source.get.headers.items():
         if name.lower() == "host" and value.lower() != parsed.netloc.lower():
             raise Rejected("source_origin")
-    if source.get.expires_at <= datetime.now(timezone.utc):
-        raise Rejected("source_expired")
     async def transfer():
         remaining = deadline - time.monotonic()
         if remaining <= 0: raise Rejected("source_timeout")
@@ -178,7 +175,7 @@ class NativeMedia:
 
 
 def resolve(batch, directory, origin, native):
-    """Authorize already happened at MCP. Check exact sizes, admit all headers, then decode."""
+    """The media's holder decided access when it signed. Check exact sizes, admit all headers, then decode."""
     import time
     deadline = time.monotonic() + REQUEST_SECONDS
     conversations, media, plans = [], [], []

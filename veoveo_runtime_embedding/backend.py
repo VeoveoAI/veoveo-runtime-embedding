@@ -72,7 +72,7 @@ class ModelBackend:
                 "execution": {"device": self.device, "dtype": "float32", "batchSize": 1}, "runtime": self.runtime,
                 "limits": {"maxItems": MAX_ITEMS, "maxPartsPerItem": MAX_PARTS_PER_ITEM, "maxParts": MAX_PARTS,
                            "maxContentBytes": MAX_CONTENT_BYTES, "maxItemTokens": MAX_ITEM_TOKENS,
-                           "maxBatchTokens": MAX_BATCH_TOKENS, "maxArtifactBytes": MAX_ARTIFACT_BYTES,
+                           "maxBatchTokens": MAX_BATCH_TOKENS, "maxSourceBytes": MAX_SOURCE_BYTES,
                            "maxTransferBytes": MAX_TRANSFER_BYTES, "maxPixels": MAX_PIXELS, "maxTotalPixels": MAX_TOTAL_PIXELS,
                            "maxSourceSeconds": MAX_SOURCE_SECONDS, "maxAudioSeconds": MAX_AUDIO_SECONDS,
                            "maxVideoFps": MAX_FPS, "maxVideoFrames": MAX_FRAMES},

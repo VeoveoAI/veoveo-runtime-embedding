@@ -7,20 +7,19 @@ enabled. Model parameters and inference are FP32 on explicit MPS or CUDA; native
 media decoding and preprocessing are separate operations. No CPU inference fallback,
 per-request model selection, custom scheduler or encoder patches exist.
 
-The Rust Embedding MCP owns the public contract, Hub permissions, caller-bound typed
-Artifact authorization and Core usage. Runtime has no Hub identity or Artifact ACL
-implementation. A fixed private bearer admits resolved requests. It stores no durable
-content or vectors and performs no search.
+The Rust Embedding MCP owns the public contract, Hub permissions and Core usage. The
+MCP passes the caller's signed GETs, which the caller obtained from Artifact when Artifact
+decided its access; runtime has no Hub identity or ACL implementation. A fixed private
+bearer admits requests. It stores no durable content or vectors and performs no search.
 
 ## Ordered model input
 
 A request has ordered `items`; each has ordered `content` parts. Text parts contain
-`type` and `text`. Private media parts contain `type` and a closed `source` descriptor
-with Artifact identity, media type, size and Artifact's signed GET. Public
-media references remain Artifact IDs; callers cannot supply a runtime URL. ArtifactID
-and create-only storage identify the bytes; the runtime does not inherit an Artifact
-content-digest requirement. Exact-size, bounded transfer and native decoding admission
-remain mandatory.
+`type` and `text`. Private media parts contain `type` and a closed `source` descriptor:
+the caller-stated `mediaType` and `size` and the caller's signed GET, `{url, headers?}`.
+There is no Artifact identity. The URL is fetched only at the configured storage origin,
+so a caller cannot point the runtime anywhere else. The runtime requires no content
+digest. Exact-size, bounded transfer and native decoding admission remain mandatory.
 
 Each item becomes one native structured conversation with ordered content. The batch
 is **always** an explicit outer list of conversations, including a single item. One
@@ -54,9 +53,10 @@ not the processing identity format.
 HTTP(S) origin with explicit port and no credentials/path/query/fragment. Private HTTP
 is allowed only at that exact configured origin. HTTPX 0.28.1 streams raw bytes with
 proxy environment disabled, no redirects and a 60-second total deadline across all
-request transfers. Status must be 200; nonidentity content encoding, mismatched
-Content-Length, actual byte count or SHA-256, expired grants and foreign Host headers
-fail before model inference. Every signed header is otherwise preserved. HTTPX and
+request transfers. Status must be 200; a storage refusal, such as an expired or
+tampered signature, is `source_refused`. Nonidentity content encoding, a Content-Length
+or actual byte count other than the stated size, and foreign Host headers fail before
+model inference. Every signed header is otherwise preserved. HTTPX and
 HTTPCore transport loggers and descendants are suppressed independently of root log
 level. Transfer descriptors hide URLs/headers in their representation; closed errors
 never include upstream exceptions, source URLs or content.
@@ -96,7 +96,8 @@ excluded from this implementation.
 
 The following are Veoveo service admission bounds, not Google model capabilities or
 quality guarantees: 8 items; 16 parts/item and 32 parts/batch; 64 KiB text including
-prompt; 64 MiB/artifact and 128 MiB total transfers; 16 megapixels/image or frame and
+prompt; 64 MiB/source and 128 MiB total transfers, on the stated size and then the
+actual bytes; 16 megapixels/image or frame and
 64 megapixels total selected images/frames; 300 seconds/source audio or video and
 600 seconds aggregate decoded audio; FPS at most 120 and frame budget at most 256.
 These are defensive limits.
